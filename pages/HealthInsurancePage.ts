@@ -1,0 +1,122 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+import type { Plan } from '../utils/plan';
+
+/**
+ * Page object for https://www.policybazaar.com/health-insurance/
+ * Covers the plan cards, the sticky "Add to compare" bar and the
+ * details form that "Compare now" opens.
+ */
+export class HealthInsurancePage {
+  static readonly URL = 'https://www.policybazaar.com/health-insurance/';
+
+  readonly page: Page;
+  readonly seeOtherInsurers: Locator;
+  readonly addToCompareButtons: Locator;
+  readonly compareBar: Locator;
+  readonly comparedPlanNames: Locator;
+  readonly compareNowButton: Locator;
+  readonly detailsForm: Locator;
+  readonly detailsFormHeading: Locator;
+
+  constructor(page: Page) {
+    this.page = page;
+    this.seeOtherInsurers = page.getByText(/See plans from other insurers/i).filter({ visible: true });
+    this.addToCompareButtons = page.locator('button.add-to-compare-button').filter({ visible: true });
+    this.compareBar = page.locator('.add-to-compare-widget');
+    this.comparedPlanNames = this.compareBar.locator('.insurer.added .name');
+    this.compareNowButton = this.compareBar.getByRole('button', { name: /Compare now/i });
+    this.detailsForm = page.locator('#health_bu_popup');
+    this.detailsFormHeading = this.detailsForm.getByText(/Select members you want to insure/i);
+  }
+
+  async open() {
+    await this.page.goto(HealthInsurancePage.URL, { waitUntil: 'domcontentloaded' });
+    await expect(this.page).toHaveTitle(/Health Insurance/i);
+  }
+
+  /** Only the first insurers are fully shown; the rest sit under a fade until expanded. */
+  async showAllInsurers() {
+    if (await this.seeOtherInsurers.count()) {
+      await this.seeOtherInsurers.first().click();
+      await this.page.waitForTimeout(500);
+    }
+    await expect(this.addToCompareButtons.first()).toBeVisible();
+  }
+
+  /** Names of every plan card that can be added to compare. */
+  async visiblePlanNames(): Promise<string[]> {
+    await this.showAllInsurers();
+    return this.addToCompareButtons.evaluateAll((buttons) =>
+      buttons.map((b) => (b.closest('.card-content')?.querySelector('.plan-name')?.textContent ?? '').trim()),
+    );
+  }
+
+  /**
+   * The "Add to compare" button of a plan card.
+   * @param plan plan name as shown on the card (case- and punctuation-insensitive),
+   *             or a 0-based index into the visible cards.
+   */
+  async planButton(plan: string | number): Promise<Locator> {
+    const names = await this.visiblePlanNames();
+    if (typeof plan === 'number') {
+      expect(plan, `only ${names.length} plans are shown`).toBeLessThan(names.length);
+      return this.addToCompareButtons.nth(plan);
+    }
+    const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const index = names.findIndex((n) => norm(n) === norm(plan));
+    if (index === -1) throw new Error(`Plan "${plan}" not found. Visible plans: ${names.join(', ')}`);
+    return this.addToCompareButtons.nth(index);
+  }
+
+  /** Reads a plan card's details and prices. */
+  async readPlan(button: Locator): Promise<Plan> {
+    return button.evaluate((b) => {
+      const card = b.closest('.card-content')!;
+      const text = (sel: string, root: ParentNode = card) =>
+        (root.querySelector(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim();
+      const values = [...card.querySelectorAll('.cover-price .label-value')].map((lv) => ({
+        label: text('.label', lv).toLowerCase(),
+        value: text('.value', lv),
+      }));
+      const valueOf = (label: string) => values.find((v) => v.label === label)?.value ?? '';
+      return {
+        name: text('.plan-name'),
+        insurer: b.getAttribute('data-supplier') ?? '',
+        planId: b.getAttribute('data-planid') ?? '',
+        cover: valueOf('cover amount'),
+        sumInsured: Number(b.getAttribute('data-si') ?? 0),
+        monthly: valueOf('starting at'),
+        annualPremium: Number(b.getAttribute('data-premium') ?? 0),
+        cashlessHospitals: text('.cashless-hospitals'),
+        claimsPaid: text('.claim-settlement span', b.closest('.card') ?? card),
+        features: [card.querySelector('.topPlanFeatures'), ...card.querySelectorAll('.planFeatures p')]
+          .filter(Boolean)
+          .map((el) => (el!.textContent ?? '').replace(/\s+/g, ' ').trim()),
+      };
+    });
+  }
+
+  /** Finds a plan card and returns its button together with the plan's details. */
+  async getPlan(plan: string | number): Promise<{ button: Locator; details: Plan }> {
+    const button = await this.planButton(plan);
+    return { button, details: await this.readPlan(button) };
+  }
+
+  async addToCompare(button: Locator) {
+    // The sticky compare bar at the bottom can cover the button, so centre it first.
+    await button.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await button.click();
+    await expect(button).toHaveText(/Added to compare/i);
+  }
+
+  async expectComparedPlans(names: string[]) {
+    await expect(this.comparedPlanNames).toHaveCount(names.length);
+    await expect(this.comparedPlanNames).toHaveText(names);
+  }
+
+  /** Clicks "Compare now". It opens the details form; nothing is filled in. */
+  async openCompareNow() {
+    await this.compareNowButton.click();
+    await expect(this.detailsFormHeading).toBeVisible();
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "webapplication",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "install:chrome": "node -e \"const v=require('fs').readFileSync('playwright.config.ts','utf8').match(/CHROME_VERSION = '([^']+)'/)[1]; require('child_process').execSync('npx -y @puppeteer/browsers install chrome@'+v+' --path ./.browsers',{stdio:'inherit'})\""
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
+}

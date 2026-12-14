@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import type { Plan } from '../utils/plan';
+import type { Family, Member, Relation } from '../utils/family';
 
 /**
  * Page object for https://www.policybazaar.com/health-insurance/
@@ -118,5 +119,77 @@ export class HealthInsurancePage {
   async openCompareNow() {
     await this.compareNowButton.click();
     await expect(this.detailsFormHeading).toBeVisible();
+  }
+
+  // ---- Details form ("Compare now" drawer), steps 1-4 ----
+
+  /** Step 1: gender of the buyer and who is insured. Repeated relations (e.g. two sons) use the "+" counter. */
+  async selectMembers(family: Family) {
+    const form = this.detailsForm;
+    await form.locator(`label[for="${family.gender.toLowerCase()}"]`).click();
+
+    const counts = new Map<Relation, number>();
+    for (const m of family.members) counts.set(m.relation, (counts.get(m.relation) ?? 0) + 1);
+
+    for (const [relation, count] of counts) {
+      const id = relation.toLowerCase();
+      await form.locator(`label[data-id="${id}"]`).click();
+      await expect(form.locator(`#${id}`)).toBeChecked();
+      if (count > 1) {
+        const row = form.locator('li.form-group', { has: this.page.locator(`#${id}`) });
+        for (let i = 1; i < count; i++) await row.locator('.plus').click();
+        await expect(row.locator('.addmore input')).toHaveValue(String(count));
+      }
+    }
+  }
+
+  /** Clicks "Continue" on step 1 (members) or step 2 (ages). */
+  async continueFromStep(step: 1 | 2) {
+    await this.detailsForm.locator(`.btnHealthStep${step}`).click();
+  }
+
+  /** Step 2: one age drop-down per member, in the order the members were added. */
+  async fillAges(members: Member[]) {
+    const step = this.detailsForm.locator('#step_2');
+    await expect(step).toBeVisible();
+    await expect(step.locator('select[name="member_age"]')).toHaveCount(members.length);
+
+    const seen = new Map<Relation, number>();
+    for (const m of members) {
+      const nth = seen.get(m.relation) ?? 0;
+      seen.set(m.relation, nth + 1);
+      const select = step.locator(`li.fieldWrapper.${m.relation} select[name="member_age"]`).nth(nth);
+      await select.selectOption(String(m.age));
+      await expect(select).toHaveValue(String(m.age));
+    }
+  }
+
+  /** Step 3: picks one of the "Popular Cities". Picking a city moves on by itself. */
+  async pickCity(city: string) {
+    const step = this.detailsForm.locator('#step_3');
+    await expect(step).toBeVisible();
+    await step.locator('.dis_popular_city label', { hasText: new RegExp(`^\\s*${city}\\s*$`) }).click();
+    if (await step.isVisible()) await step.locator('#btnHealthStep3').click();
+  }
+
+  /** Step 4, "Save your progress": the sign-in step that asks for name and mobile number. */
+  get signInStep() {
+    const step = this.detailsForm.locator('#step_4');
+    return {
+      step,
+      heading: this.detailsForm.getByText(/Save your progress/i).first(),
+      fullName: step.locator('input.txtName'),
+      mobile: step.locator('input.mobNumber'),
+      continueButton: step.locator('#btnHealthStep4'),
+    };
+  }
+
+  async expectSignInStep() {
+    const s = this.signInStep;
+    await expect(s.step).toBeVisible();
+    await expect(s.heading).toBeVisible();
+    await expect(s.fullName).toBeVisible();
+    await expect(s.mobile).toBeVisible();
+    await expect(s.continueButton).toBeVisible();
   }
 }

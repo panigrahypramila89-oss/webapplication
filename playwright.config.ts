@@ -31,18 +31,17 @@ export default defineConfig({
   // Local runs: list in the terminal + HTML report.
   // CI runs: `github` turns failures into annotations on the commit / pull request,
   // `list` keeps a readable log, `html` is uploaded as an artifact, and `junit`
-  // gives an XML file any CI system can read.
-  // Both: the Slack reporter posts a summary when SLACK_WEBHOOK_URL is set, and
-  // does nothing otherwise.
+  // gives an XML file any CI system can read, and `json` gives the pass/fail
+  // counts for the Slack message (scripts/slack-notify.mjs).
   reporter: isCI
     ? [
         ['github'],
         ['list'],
         ['html', { open: 'never' }],
         ['junit', { outputFile: 'test-results/junit.xml' }],
-        ['./reporters/slack-reporter.ts', { title: 'Health insurance tests' }],
+        ['json', { outputFile: 'test-results/results.json' }],
       ]
-    : [['list'], ['html', { open: 'never' }], ['./reporters/slack-reporter.ts', { title: 'Health insurance tests' }]],
+    : [['list'], ['html', { open: 'never' }]],
   use: {
     // Headless by default; pass --headed on the command line to watch the browser.
     headless: true,

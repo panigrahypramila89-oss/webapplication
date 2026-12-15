@@ -5,13 +5,28 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      name:
+        description: Name for this run (shown in Slack)
+        required: false
 
 jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      # Needed to publish the HTML report to the gh-pages branch.
+      contents: write
+    env:
+      # Add the webhook under Settings → Secrets and variables → Actions.
+      # Without it no Slack messages are sent.
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      RUN_TITLE: ${{ inputs.name || github.event.pull_request.title || github.event.head_commit.message }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Slack – run started
+        run: node scripts/slack-notify.mjs start
 
       - uses: actions/setup-node@v4
         with:
@@ -33,13 +48,29 @@ jobs:
           npx playwright install-deps chromium
 
       - name: Run Playwright tests
+        id: tests
         run: npx playwright test
+
+      # Each run's report goes to its own folder, so older links keep working:
+      # https://<owner>.github.io/<repo>/runs/<run id>/
+      - name: Publish HTML report to GitHub Pages
+        id: publish
+        if: ${{ !cancelled() && hashFiles('playwright-report/index.html') != '' }}
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: playwright-report
+          destination_dir: runs/${{ github.run_id }}
+          keep_files: true
+          commit_message: 'Report for run ${{ github.run_id }}'
+
+      - name: Slack – run finished
+        if: ${{ always() }}
+        run: node scripts/slack-notify.mjs finish
         env:
-          # Add the webhook under Settings → Secrets and variables → Actions.
-          # Without it the Slack reporter stays silent.
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
-          # "always" or "failures"
-          SLACK_NOTIFY: always
+          TEST_OUTCOME: ${{ steps.tests.outcome == 'skipped' && job.status || steps.tests.outcome }}
+          RESULTS_FILE: test-results/results.json
+          REPORT_URL: ${{ steps.publish.outcome == 'success' && format('https://{0}.github.io/{1}/runs/{2}/', github.repository_owner, github.event.repository.name, github.run_id) || '' }}
 
       - name: Upload HTML report
         if: ${{ !cancelled() }}

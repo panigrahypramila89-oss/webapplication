@@ -34,6 +34,12 @@ jobs:
 
       - name: Run Playwright tests
         run: npx playwright test
+        env:
+          # Add the webhook under Settings → Secrets and variables → Actions.
+          # Without it the Slack reporter stays silent.
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          # "always" or "failures"
+          SLACK_NOTIFY: always
 
       - name: Upload HTML report
         if: ${{ !cancelled() }}
